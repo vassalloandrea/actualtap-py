@@ -1,0 +1,8 @@
+[Unit]
+Description=Actual threshold check
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec actualtap-py python /config/checks/threshold_check.py
