@@ -5,6 +5,9 @@
 Sends a Telegram message only when something needs doing:
 - spendable < 0: top up the account
 - the cap category reaches its threshold: move part of it elsewhere
+- on the last day of the month, a category in any budget is over the
+  threshold written in its note ("Threshold: 1,000" on its own line): move
+  the excess to another category
 - the check itself fails
 
 Runs inside the actualtap-py container, which already has actualpy and the
@@ -16,6 +19,7 @@ import collections
 import datetime
 import json
 import math
+import re
 import sys
 import traceback
 import urllib.parse
@@ -92,24 +96,77 @@ def envelope_balances(s, month):
     return balances
 
 
-def read_balances(account_name, category_names):
+def this_month():
+    today = datetime.date.today()
+    return today.year * 100 + today.month
+
+
+def open_budget(budget):
     sys.path.insert(0, "/app")
     from actual import Actual
-    from actual.queries import get_accounts, get_categories
     from core.config import settings
 
-    default = next(b for b in settings.budgets if getattr(b, "default", False))
-    today = datetime.date.today()
-    with Actual(
+    return Actual(
         base_url=settings.actual_url,
         password=settings.actual_password,
         encryption_password=settings.actual_encryption_password,
-        file=default.name_or_sync_id,
-    ) as actual:
+        file=budget.name_or_sync_id,
+    )
+
+
+def all_budgets():
+    sys.path.insert(0, "/app")
+    from core.config import settings
+
+    return settings.budgets
+
+
+def parse_amount(raw):
+    """1.000 / 1,000 / 1.000,50 / 1,000.50 -> Decimal. A separator followed by
+    one or two digits at the end is the decimal one; the others group thousands."""
+    raw = re.sub(r"[^\d.,]", "", raw)
+    m = re.match(r"^(.*?)[.,](\d{1,2})$", raw)
+    whole, cents = (m.group(1), m.group(2)) if m else (raw, "0")
+    return Decimal(re.sub(r"[.,]", "", whole) or "0") + Decimal(cents) / 10 ** len(cents)
+
+
+def note_thresholds(label):
+    """Categories, in every budget, whose balance is above the threshold in their note."""
+    from sqlalchemy import text
+
+    pattern = re.compile(rf"^\s*{re.escape(label)}\s*:\s*([\d.,]+)", re.I | re.M)
+    over = []
+    for budget in all_budgets():
+        with open_budget(budget) as actual:
+            s = actual.session
+            budget_name = getattr(getattr(actual, "_file", None), "name", None) or budget.name_or_sync_id
+            balances = envelope_balances(s, this_month())
+            rows = s.execute(
+                text(
+                    "select c.id, c.name, n.note from categories c join notes n on n.id = c.id "
+                    "where c.tombstone = 0 and c.hidden = 0"
+                )
+            )
+            for cid, name, note in rows:
+                m = pattern.search(note or "")
+                if not m:
+                    continue
+                threshold = parse_amount(m.group(1))
+                balance = balances.get(cid, Decimal(0))
+                if threshold > 0 and balance > threshold:
+                    over.append((f"{budget.name_or_sync_id}:{cid}", budget_name, name, balance, threshold))
+    return over
+
+
+def read_balances(account_name, category_names):
+    from actual.queries import get_accounts, get_categories
+
+    default = next(b for b in all_budgets() if getattr(b, "default", False))
+    with open_budget(default) as actual:
         s = actual.session
         account = next(a for a in get_accounts(s) if a.name == account_name and not a.closed)
         cats = {c.name: c for c in get_categories(s)}
-        all_balances = envelope_balances(s, today.year * 100 + today.month)
+        all_balances = envelope_balances(s, this_month())
         balances = {n: all_balances.get(cats[n].id, Decimal(0)) for n in category_names}
         return Decimal(str(account.balance)), balances
 
@@ -145,6 +202,22 @@ def main():
                 f"{cap_category} a {eur(cats[cap_category])}, oltre la soglia di {eur(cap_threshold)}.\n"
                 + (cap_hint or f"Sposta {eur(cap_threshold)} fuori da {account_name}.")
             )
+
+        # Note thresholds: checked on the last day of the month only, when
+        # what is left over can move. --month-end forces it on any day.
+        # NOTE_THRESHOLD_LABEL= turns it off.
+        label = env.get("NOTE_THRESHOLD_LABEL", "Threshold")
+        today = datetime.date.today()
+        month_end = (today + datetime.timedelta(days=1)).month != today.month
+        if label and (month_end or "--month-end" in sys.argv):
+            over = note_thresholds(label)
+            if over:
+                lines = "\n".join(
+                    f"- {name} ({budget_name}): {eur(bal)}, soglia {eur(limit)}, sposta {eur(bal - limit)}"
+                    for _, budget_name, name, bal, limit in over
+                )
+                messages.append(f"Fine mese, categorie oltre soglia. Puoi spostare l'eccesso:\n{lines}")
+
         for m in messages:
             print(m)
             if not dry_run:
