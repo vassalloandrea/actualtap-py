@@ -76,7 +76,10 @@ def envelope_balances(s, month):
         spent[mapping.get(cat, cat)][date // 100] += amount
     budgets = collections.defaultdict(dict)
     for cat, m, amount, carryover in s.execute(text("select category, month, amount, carryover from zero_budgets")):
-        budgets[mapping.get(cat, cat)][m] = (amount or 0, carryover or 0)
+        # Merging a category already adds its budget to the target, so the rows
+        # it leaves behind must not count again, nor replace the target's.
+        if mapping.get(cat, cat) == cat:
+            budgets[cat][m] = (amount or 0, carryover or 0)
 
     first = min([m for b in budgets.values() for m in b] + [m for sp in spent.values() for m in sp] + [month])
     months, (y, mm) = [], divmod(first, 100)
