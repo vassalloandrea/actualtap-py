@@ -2,10 +2,11 @@
 
     spendable = account balance - sum(reserved category balances)
 
-Sends a Telegram message only when something needs doing:
-- spendable < 0: top up the account
-- the cap category reaches its threshold: move part of it elsewhere
-- on the last day of the month, a category in any budget is over the
+Sends a Telegram message only when something needs doing. Each check has a
+name, which opens its message:
+- [saldo] spendable < 0: top up the account
+- [tetto] the cap category reaches its threshold: move part of it elsewhere
+- [fine-mese] on the last day of the month, a category in any budget is over the
   threshold written in its note ("Threshold: 1,000" on its own line): move
   the excess to another category
 - the check itself fails
@@ -196,13 +197,13 @@ def main():
             topup = math.ceil(-spendable / 10) * 10
             details = "\n".join(f"{n} {eur(cats[n])}" for n in reserved)
             messages.append(
-                f"{account_name} sotto soglia di {eur(-spendable)}.\n"
+                f"[saldo] {account_name} sotto soglia di {eur(-spendable)}.\n"
                 f"Fai un bonifico su {account_name} di almeno {eur(Decimal(topup))}.\n\n"
                 f"Saldo {account_name} {eur(balance)}\n{details}"
             )
         if cap_category and cap_threshold > 0 and cats[cap_category] >= cap_threshold:
             messages.append(
-                f"{cap_category} a {eur(cats[cap_category])}, oltre la soglia di {eur(cap_threshold)}.\n"
+                f"[tetto] {cap_category} a {eur(cats[cap_category])}, oltre la soglia di {eur(cap_threshold)}.\n"
                 + (cap_hint or f"Sposta {eur(cap_threshold)} fuori da {account_name}.")
             )
 
@@ -219,7 +220,7 @@ def main():
                     f"- {name} ({budget_name}): {eur(bal)}, soglia {eur(limit)}, sposta {eur(bal - limit)}"
                     for _, budget_name, name, bal, limit in over
                 )
-                messages.append(f"Fine mese, categorie oltre soglia. Puoi spostare l'eccesso:\n{lines}")
+                messages.append(f"[fine-mese] Categorie oltre soglia. Puoi spostare l'eccesso:\n{lines}")
 
         for m in messages:
             print(m)

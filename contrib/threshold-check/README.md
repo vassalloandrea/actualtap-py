@@ -8,6 +8,16 @@ spendable = account balance - sum(reserved category balances)
 
 It sends a Telegram message only when spendable drops below zero, when an optional cap category reaches its threshold, when a category ends the month over the threshold in its note, or when the check fails. It runs inside the `actualtap-py` container, so it reuses actualpy and the Actual credentials from `config.yml`.
 
+## Checks
+
+Each Telegram message opens with the name of the check that sent it.
+
+| Name | Runs | Alerts when | Settings |
+| --- | --- | --- | --- |
+| `saldo` | Daily | Spendable is below zero | `CHECK_ACCOUNT`, `RESERVED_CATEGORIES` |
+| `tetto` | Daily | The cap category reaches its threshold | `CAP_CATEGORY`, `CAP_THRESHOLD`, `CAP_HINT` |
+| `fine-mese` | Last day of the month | A category is above the threshold in its note | `NOTE_THRESHOLD_LABEL`, category notes |
+
 ## Install
 
 On the Docker host, with the container's `/config` mounted from `<config-dir>`:
