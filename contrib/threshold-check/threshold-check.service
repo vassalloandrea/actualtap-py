@@ -2,7 +2,12 @@
 Description=Actual threshold check
 After=docker.service network-online.target
 Wants=network-online.target
+# One run plus 6 retries, then wait for the next day.
+StartLimitIntervalSec=1h
+StartLimitBurst=7
 
 [Service]
 Type=oneshot
+Restart=on-failure
+RestartSec=5min
 ExecStart=/usr/bin/docker exec actualtap-py python /config/checks/threshold_check.py
